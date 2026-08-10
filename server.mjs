@@ -152,12 +152,35 @@ const REASON_LABEL = {
   lost: 'Could not find it',
 };
 
-function render(rows, days) {
+function render(all, days, site) {
+  // Every site is summarised from the unfiltered set, so the strip keeps showing the whole picture even
+  // while one site is selected - that is the difference between a filter and a dead end.
+  const sites = new Map();
+  for (const row of all) {
+    const entry = sites.get(row.domain) ?? { site: row.site, domain: row.domain, yes: 0, no: 0 };
+    entry[row.helpful ? 'yes' : 'no'] += 1;
+    sites.set(row.domain, entry);
+  }
+
+  const rows = site ? all.filter((r) => r.domain === site) : all;
   const useful = rows.filter((r) => r.helpful).length;
   const not = rows.length - useful;
 
+  const keep = (params) => {
+    const q = new URLSearchParams({ days: String(days), ...(site ? { site } : {}), ...params });
+    for (const [k, v] of [...q]) if (!v) q.delete(k);
+    return `/?${q}`;
+  };
+
   const tabs = WINDOWS.map(({ days: d, label }) =>
-    `<a href="/?days=${d}"${d === days ? ' class="on"' : ''}>${label}</a>`).join('');
+    `<a href="${keep({ days: String(d) })}"${d === days ? ' class="on"' : ''}>${label}</a>`).join('');
+
+  const summary = [...sites.values()]
+    .sort((a, b) => (b.yes + b.no) - (a.yes + a.no))
+    .map((s) => `<a class="card${s.domain === site ? ' on' : ''}" href="${keep({ site: s.domain === site ? '' : s.domain })}">
+        <span class="name">${escape(s.site)}</span>
+        <span class="tally"><b>&#128077; ${s.yes}</b> <b class="bad">&#128078; ${s.no}</b></span>
+      </a>`).join('');
 
   const body = rows.length
     ? rows.map((r) => `<tr class="${r.helpful ? 'yes' : 'no'}">
@@ -183,6 +206,14 @@ function render(rows, days) {
   .bar a { text-decoration: none; border: 1px solid var(--line); border-radius: 999px;
            padding: .2rem .8rem; color: inherit; }
   .bar a.on { border-color: currentColor; font-weight: 600; }
+  .sites { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr));
+           gap: .5rem; margin-bottom: 1.25rem; }
+  .card { display: flex; flex-direction: column; gap: .15rem; padding: .6rem .75rem; text-decoration: none;
+          color: inherit; border: 1px solid var(--line); border-radius: .4rem; }
+  .card.on { border-color: currentColor; }
+  .card .name { font-weight: 600; }
+  .card .tally { font-variant-numeric: tabular-nums; opacity: .85; }
+  .card .bad { margin-left: .4rem; }
   .count { margin-left: auto; opacity: .8; font-variant-numeric: tabular-nums; }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em;
@@ -199,7 +230,8 @@ function render(rows, days) {
 </style></head><body>
   <h1>Page feedback</h1>
   <p class="sub">Newest first, across every site that reports it.</p>
-  <div class="bar">${tabs}<span class="count">${useful} useful &middot; ${not} not useful</span></div>
+  <div class="sites">${summary || '<p class="empty">No site has reported feedback yet.</p>'}</div>
+  <div class="bar">${tabs}<span class="count">${site ? escape(site) + ' &middot; ' : ''}${useful} useful &middot; ${not} not useful</span></div>
   <table>
     <thead><tr><th>When</th><th></th><th>Page</th><th>Reason</th></tr></thead>
     <tbody>${body}</tbody>
@@ -241,8 +273,9 @@ createServer(async (req, res) => {
 
   try {
     const rows = await collect(days);
+    const site = url.searchParams.get('site') || null;
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(render(rows, days));
+    res.end(render(rows, days, site));
   } catch (err) {
     // Say what broke. A blank page here would repeat exactly the problem this thing was built to end.
     res.writeHead(502, { 'content-type': 'text/html; charset=utf-8' });
